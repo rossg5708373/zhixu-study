@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {quota,schedule,estimate,activeErrors,day} from '../lib/learning.mjs';
+test('zero records create no artificial tasks',()=>assert.deepEqual(quota(0),{base:0,extra:0,capacity:10}));
+test('ten errors add one foundational question; cap prevents overload',()=>{assert.equal(quota(10).base,1);assert.equal(quota(20).base,2);assert.equal(quota(9999,7,10).base,20);assert.ok(quota(9999,7,60).extra+quota(9999,7,60).base<=30)});
+test('shorter target yields more practice within time capacity',()=>assert.ok(quota(30,7,60).extra>quota(30,60,60).extra));
+test('correct expands intervals and incorrect resets to one day',()=>{assert.equal(schedule(0,true,0).due,3*86400000);assert.equal(schedule(4,false,0).due,86400000);assert.equal(schedule(5,true,0).due,60*86400000)});
+test('insufficient evidence remains unknown',()=>{assert.equal(estimate([{correct:true}]),null);assert.equal(estimate(Array(5).fill({correct:true})),86)});
+test('current year and grade only; unconfirmed excluded',()=>assert.equal(activeErrors({binding:{year:'2026',grade:'七年级'},errors:[{year:'2026',grade:'七年级',confirmed:true},{year:'2026',grade:'八年级',confirmed:true},{year:'2025',grade:'七年级',confirmed:true},{year:'2026',grade:'七年级',confirmed:false}]}).length,1));
+test('checkin date uses Shanghai boundary',()=>assert.equal(day(new Date('2026-12-12T16:01:00Z')),'2026-12-13'));
