@@ -20,20 +20,30 @@ npm ci
 npm run dev
 ```
 
-首次打开 http://127.0.0.1:5173/ 可浏览示例档案。要测试真实注册和保存：
+首次打开 http://127.0.0.1:5173/ 可浏览示例档案。新注册学生账号不依赖 ChatGPT。使用原 Cloudflare 开发模式时，先运行 npm run build，再使用 Wrangler 将 drizzle/0001.sql 应用到本地 D1。也可采用下述不依赖 Cloudflare 的独立部署方式。
 
-1. 首先运行 `npm run build`，生成本地 Worker 配置。
-2. 在另一个终端初始化本地 D1（仅首次需要）：
+## 独立服务器部署（无需 ChatGPT / Cloudflare）
+
+需要 Node.js 24+，无需外部数据库服务，使用本地 SQLite 和附件目录：
 
 ```sh
-npx wrangler d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001.sql
+npm ci
+npm run build:standalone
+npm run start:standalone
 ```
 
-开发和迁移使用相同的 `.wrangler/state` 存储目录。请保留此本机数据目录，但不要将它提交到公开仓库。
+本地访问 http://localhost:3000 。服务器会首次初始化 data/zhixu.sqlite，并将附件写入 data/uploads/。公开部署必须配置 PUBLIC_ORIGIN 为准确的 HTTPS 网站地址，并由反向代理终止 TLS；登录 Cookie 带 Secure 标记。请持久化并定期备份整个 data 目录，不能只备份正在写入的 SQLite 主文件。
 
-3. 在浏览器打开 http://127.0.0.1:5173/signin-with-chatgpt ，建立仅本机开发用的模拟平台身份，然后在页面内注册学生账号。
+支持 Docker：
 
-本地身份插件仅限回环地址和开发模式，不是线上身份认证服务。不要将开发服务器暴露到公网。
+```sh
+docker build -t zhixu-study .
+docker run -d --name zhixu -p 127.0.0.1:3000:3000 -e PUBLIC_ORIGIN=https://study.example.com -v zhixu-data:/data zhixu-study
+```
+
+这里的 study.example.com 是占位符，必须换成你实际控制的域名。反向代理将 HTTPS 请求转发到 127.0.0.1:3000。仅在代理清理并重新设置 X-Forwarded-For、且应用端口不直接暴露给外网时设置 TRUST_PROXY=1。默认不信任客户端提供的身份或 IP 头。
+
+此部署支持独立账号、密码恢复、资料上传、错题与 AI；不使用原平台身份头。旧版 Sites 数据不会自动搬到新服务器，原站旧档案迁移仍需在原站完成；本版本没有自动导入学生云端数据库的功能。教材封面和字体默认仍引用远程资源，来源见第三方说明。
 
 ## 检查与构建
 
@@ -51,7 +61,7 @@ npm run build
 
 `.openai/hosting.json` 中项目 ID 已替换为 `YOUR_SITES_PROJECT_ID`；使用 Sites 部署时须注册自己的项目并填写 ID。原网站的部署身份和运行数据没有包含在开源版本中。
 
-服务端依赖可信网关注入的 `oai-authenticated-user-id`；若迁移到普通 Cloudflare Worker，必须实现等效的可信身份验证，清除外部伪造身份头，再传给应用。不能仅部署 Worker 并允许客户端自行填写身份头。每个学生用户名位于平台身份的作用域内。
+新账号使用独立用户名密码及 HttpOnly 会话。Sites 上的旧档案迁移才需要原平台身份；独立服务器模式始终删除来自访客的身份头。
 
 ## AI
 

@@ -7,16 +7,18 @@ function json(x:any,status=200,headers:any={}) {return new Response(JSON.stringi
 export default {async fetch(req:Request, env:any, ctx:any) {
  const url=new URL(req.url); if(!url.pathname.startsWith('/api/')) return handler.fetch(req,env,ctx);
  try {
- const owner=req.headers.get('oai-authenticated-user-id'); if(!owner) return json({error:'请先通过网站身份验证。'},401);
+ const platformOwner=req.headers.get('oai-authenticated-user-id'); const publicOwner='public-students-v1';
  if(req.method!=='GET' && req.headers.get('Origin')!==url.origin) return json({error:'请求来源无效'},403);
  const action=url.pathname.slice(5); const db=env.DB;
- if(['register','login','recover','hint'].includes(action)) {
+ if(['register','login','recover','hint','migrate'].includes(action)) {
   if(req.method!=='POST') return json({error:'方法不支持'},405);
-  const b:any=await req.json(); const username=String(b.username||'').trim();
+  if(Number(req.headers.get('Content-Length')||0)>8192)return json({error:'请求过大'},413);
+  const b:any=await req.json(); let owner=publicOwner; if(action==='migrate'){if(!platformOwner)return json({error:'迁移旧档案需要先通过原 ChatGPT 身份验证；新账号注册和登录不需要。'},401);owner=platformOwner;}
+  const username=String(b.username||'').trim();
   if(!/^[\p{L}\p{N}_-]{2,24}$/u.test(username)) return json({error:'用户名需为 2–24 位中文、字母、数字或下划线'},400);
-  const now=Date.now(); const limit=await db.prepare('SELECT * FROM attempts WHERE owner=?').bind(owner).first();
-  if(limit && limit.reset>now && limit.count>=15) return json({error:'尝试过多，请 15 分钟后再试'},429);
-  await db.prepare('INSERT INTO attempts(owner,count,reset) VALUES(?,1,?) ON CONFLICT(owner) DO UPDATE SET count=CASE WHEN reset<? THEN 1 ELSE count+1 END, reset=CASE WHEN reset<? THEN ? ELSE reset END').bind(owner,now+900000,now,now,now+900000).run();
+  const now=Date.now();
+  const limits=[{key:'ip:'+await hash(req.headers.get('CF-Connecting-IP')||'local-unknown'),max:60},{key:'account:'+await hash(owner+'|'+username),max:15}];
+  for(const item of limits){const result=await db.prepare('INSERT INTO attempts(owner,count,reset) VALUES(?,1,?) ON CONFLICT(owner) DO UPDATE SET count=CASE WHEN reset<? THEN 1 ELSE count+1 END, reset=CASE WHEN reset<? THEN ? ELSE reset END WHERE reset<? OR count<?').bind(item.key,now+900000,now,now,now+900000,now,item.max).run();if(!result.meta.changes)return json({error:'尝试过多，请 15 分钟后再试'},429);}
   let user=await db.prepare('SELECT * FROM students WHERE owner=? AND username=?').bind(owner,username).first();
   if(action==='hint') return json({hint:user?.hint||'没有可用提示'});
   if(typeof b.password!=='string'||b.password.length<10||b.password.length>128) return json({error:'密码需为 10–128 位'},400);
@@ -31,12 +33,19 @@ export default {async fetch(req:Request, env:any, ctx:any) {
    recovery=crypto.randomUUID(); await db.prepare('UPDATE students SET password=?,recovery=? WHERE id=?').bind(await pw(b.password,user.salt),await hash(recovery),user.id).run();
    await db.prepare('DELETE FROM sessions WHERE student=?').bind(user.id).run();
   } else if(!user||await pw(b.password,user.salt)!==user.password) return json({error:'用户名或密码不正确'},400);
+  if(action==='migrate'){
+   const newUsername=String(b.newUsername||username).trim();
+   if(!/^[\p{L}\p{N}_-]{2,24}$/u.test(newUsername))return json({error:'新用户名格式不正确'},400);
+   if(await db.prepare('SELECT id FROM students WHERE owner=? AND username=?').bind(publicOwner,newUsername).first())return json({error:'该独立账号名已被使用，请填写不同的新用户名'},409);
+   await db.prepare('UPDATE students SET owner=?,username=? WHERE id=?').bind(publicOwner,newUsername,user.id).run();
+   await db.prepare('DELETE FROM sessions WHERE student=?').bind(user.id).run();owner=publicOwner;
+  }
   const token=crypto.randomUUID()+crypto.randomUUID();
   await db.prepare('INSERT INTO sessions(token,student,owner,expires) VALUES(?,?,?,?)').bind(await hash(token),user.id,owner,now+604800000).run();
   return json({ok:true,recovery},200,{'Set-Cookie':`zx_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=604800`});
  }
  const token=(req.headers.get('Cookie')||'').match(/(?:^|;\s*)zx_session=([^;]+)/)?.[1]||'';
- const user=await db.prepare('SELECT s.* FROM students s JOIN sessions t ON t.student=s.id WHERE t.token=? AND t.owner=? AND t.expires>?').bind(await hash(token),owner,Date.now()).first();
+ const user=await db.prepare('SELECT s.* FROM students s JOIN sessions t ON t.student=s.id WHERE t.token=? AND (t.owner=? OR t.owner=?) AND t.expires>?').bind(await hash(token),publicOwner,platformOwner||'',Date.now()).first();
  if(!user) return json({error:'请登录学生档案'},401);
  if(action==='logout') {await db.prepare('DELETE FROM sessions WHERE token=?').bind(await hash(token)).run();return json({ok:true},200,{'Set-Cookie':'zx_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0'});}
  if(action==='data'&&req.method==='GET') return json({username:user.username,data:JSON.parse(user.data),revision:user.revision});

@@ -1,0 +1,10 @@
+import fs from 'node:fs/promises';
+import {build} from 'vite';
+import ts from 'typescript';
+await build({configFile:'standalone/vite.config.mjs'});
+const source=(await fs.readFile('worker/index.ts','utf8')).replace("import handler from 'vinext/server/fetch-handler';","const handler={fetch:()=>new Response('Not found',{status:404})};");
+await fs.mkdir('dist-standalone/server',{recursive:true});
+await fs.writeFile('dist-standalone/server/worker.mjs',ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText);
+await fs.copyFile('standalone/server.mjs','dist-standalone/server/server.mjs');
+await fs.copyFile('drizzle/0001.sql','dist-standalone/server/schema.sql');
+console.log('Standalone build ready: node dist-standalone/server/server.mjs');

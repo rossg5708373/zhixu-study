@@ -1,0 +1,12 @@
+.git
+node_modules
+.env*
+.dev.vars*
+.wrangler
+.sites-runtime
+data
+external-assets
+dist
+dist-standalone
+*.zip
+*.tar.gz

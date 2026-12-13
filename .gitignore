@@ -46,3 +46,6 @@ yarn-error.log*
 
 # Downloaded third-party assets (not covered by MIT)
 /external-assets/
+
+/data/
+/dist-standalone/
